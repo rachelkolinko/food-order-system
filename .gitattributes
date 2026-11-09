@@ -1,0 +1,7 @@
+# Normalize line endings: LF in the repository and in the working tree.
+# Windows dev machine, Linux CI and Linux containers must see identical files.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
