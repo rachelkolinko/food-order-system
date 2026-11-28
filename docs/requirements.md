@@ -118,6 +118,23 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | FR-19 | Reactivate a staff account. | OWNER | staff id | Account active again; can log in. | Unknown id or not a STAFF account → 404; already active → 409. | Agreed 2026-11-28 (OQ-12) |
 | FR-20 | Set a temporary password for a staff account. | OWNER | staff id, temporary password | Password replaced; all sessions of that account invalidated (BR-19); password change required (BR-17). | Unknown id or not a STAFF account → 404; invalid password (BR-12) → 400. | Agreed 2026-11-28 (OQ-11, OQ-13) |
 
+### Ordering (Phase 1)
+
+| ID | Requirement | Who | Input | Result | Errors | Source |
+|---|---|---|---|---|---|---|
+| FR-21 | Create an order. | CUSTOMER | idempotency key; fulfillment (PICKUP / DELIVERY); lines [item id, quantity, note]; order note (optional); expected total (agorot); for DELIVERY: zone id, street, house number, floor/apartment (optional), courier note (optional) | Order in AWAITING_PAYMENT (BR-29) with order number (BR-26), line snapshots (BR-02), subtotal, delivery fee, total (BR-24) and payment deadline (BR-29). | Invalid input (BR-21, BR-31) → 400; unknown or archived zone → 400; item not orderable (BR-22) → 409 with the list of items; expected total differs (BR-20) → 409 with the server total; business closed (BR-23) → 409; subtotal below zone minimum (BR-24) → 409; idempotency key reused with a different body (BR-27) → 422. | Agreed 2026-11-28 |
+| FR-22 | List own orders. | CUSTOMER | page | Own orders, newest first, ties by id; 20 per page. | — | Agreed 2026-11-28 |
+| FR-23 | Read one own order. | CUSTOMER | order id | Order with lines, totals, address snapshot, state and payment deadline. | Order of another customer or unknown id → 404 (BR-28). | Agreed 2026-11-28 |
+| FR-24 | Cancel own unpaid order (TR-03). | CUSTOMER | order id | Order CANCELLED. | Order of another customer or unknown id → 404 (BR-28); state is not AWAITING_PAYMENT → 409. | Agreed 2026-11-09 |
+| FR-25 | List delivery zones for checkout. | VISITOR, CUSTOMER, STAFF, OWNER | — | Non-archived zones: name, delivery fee, minimum order, estimated delivery time. | — | Agreed 2026-11-28 |
+| FR-26 | Create a delivery zone. | OWNER | name, delivery fee, minimum order, estimated delivery time | Created zone (version 1). | Invalid input (BR-30) → 400; duplicate name (BR-30) → 409. | Agreed 2026-11-28 |
+| FR-27 | Update a delivery zone. | OWNER | zone id, version, fields | Updated zone; version incremented. Existing orders keep their snapshot (BR-25). | Invalid input (BR-30) → 400; unknown or archived id → 404; stale version (BR-10) → 409; duplicate name (BR-30) → 409. | Agreed 2026-11-28 |
+| FR-28 | Archive a delivery zone. | OWNER | zone id | Zone no longer offered in FR-25. Open orders to this zone are not affected (BR-25). | Unknown or already archived id → 404. | Agreed 2026-11-28 |
+| FR-29 | Read business availability. | VISITOR, CUSTOMER, STAFF, OWNER | — | Whether the business accepts orders now (BR-23), the weekly schedule and upcoming closed dates. | — | Agreed 2026-11-28 |
+| FR-30 | Set the weekly schedule. | OWNER | version; for each weekday: list of time ranges (may be empty = closed) | Schedule replaced; version incremented. | Invalid ranges (BR-23) → 400; stale version (BR-10) → 409. | Agreed 2026-11-28 (OQ-15, OQ-16) |
+| FR-31 | Add or remove a closed date. | OWNER | date | Date added to or removed from the closed dates. | Invalid date → 400; adding an existing date or removing a missing one → 409. | Agreed 2026-11-28 |
+| FR-32 | Switch "closed now" on or off. | STAFF | closed (true / false) | Flag set to the given value (idempotent, no version). While on, FR-21 is rejected as closed. | — | Agreed 2026-11-28 |
+
 ## 4. Business rules
 
 | ID | Rule | Source |
@@ -131,7 +148,7 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | BR-07 | No business-specific menu content in code: all menu data comes from the database. | Agreed 2026-11-09 (white-label) |
 | BR-08 | Validation: name 1–100 characters after trimming (blank is invalid); description up to 500 characters; price an integer from 1 to 1,000,000 agorot (0 is invalid); sortOrder an integer. | Agreed 2026-11-28 (OQ-08) |
 | BR-09 | Category names are unique among non-archived categories, case-insensitive, compared after trimming. | Agreed 2026-11-28 (OQ-08) |
-| BR-10 | Optimistic locking: categories and menu items carry a version. An update with a stale version is rejected with 409 and changes nothing. | Agreed 2026-11-28 (OQ-07) |
+| BR-10 | Optimistic locking: categories, menu items, delivery zones and the weekly schedule carry a version. An update with a stale version is rejected with 409 and changes nothing. | Agreed 2026-11-28 (OQ-07, OQ-16) |
 | BR-11 | Email is unique across all accounts (CUSTOMER, STAFF, OWNER), compared case-insensitively after trimming. | Agreed 2026-11-28 |
 | BR-12 | Password policy: minimum and maximum length only, no composition rules. Exact limits are set in an ADR from the current official guidance (NIST), not from memory. Passwords are never stored or logged in plain text. | Agreed 2026-11-28 |
 | BR-13 | Full name: 1–100 characters after trimming. | Agreed 2026-11-28 |
@@ -141,6 +158,18 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | BR-17 | A STAFF account with a temporary password (FR-16, FR-20) may only read its profile, change its password and log out until the password is changed; any other operation → 403. | Agreed 2026-11-28 (OQ-11) |
 | BR-18 | Logout and staff deactivation take effect on the server immediately, not when a token expires. | Agreed 2026-11-28 |
 | BR-19 | A password change (FR-15) invalidates all other sessions of the account; a temporary password set by OWNER (FR-20) invalidates all sessions of that account. | Agreed 2026-11-28 (OQ-13) |
+| BR-20 | The cart lives in the browser. The server receives item ids and quantities only, computes every price and the total itself, and ignores any price sent by the client. The client sends the total it showed; if it differs from the server total, the order is not created (409 with the server total). | Agreed 2026-11-28 |
+| BR-21 | Order limits: quantity per line 1–99; 1–50 lines per order; line note up to 200 characters; order note up to 500 characters. The same item may appear in several lines (e.g. with different notes). | Agreed 2026-11-28 |
+| BR-22 | Every ordered item must be non-archived, active and available, in a non-archived category; otherwise the order is not created and all such items are listed. | Agreed 2026-11-28 |
+| BR-23 | Opening hours: a weekly schedule (per weekday zero or more ranges; start < end; same day only, a range may end at 24:00; ranges of a day do not overlap), a list of closed dates, and a "closed now" flag. The business accepts orders when the current time in the business time zone is inside a range, the date is not closed and "closed now" is off. Checked only when the order is created. The business time zone is a business setting, `Asia/Jerusalem` in Phase 1; server clock time zone is never used. | Agreed 2026-11-28 (OQ-15) |
+| BR-24 | Totals: subtotal = sum of unit price × quantity; total = subtotal + delivery fee. DELIVERY: the zone minimum is compared with the subtotal (without the fee). PICKUP: no minimum and no fee. | Agreed 2026-11-28 |
+| BR-25 | The order stores a snapshot of fulfillment details: zone name, delivery fee, estimated delivery time and the address. Later changes or archiving of the zone do not change the order. | Agreed 2026-11-28 |
+| BR-26 | Each order has a short sequential order number for the business, shown to customer and staff, separate from the internal id, never reset. | Agreed 2026-11-28 |
+| BR-27 | Order creation is idempotent per customer and idempotency key: the same key with the same body returns the original order and creates nothing; the same key with a different body → 422. | Agreed 2026-11-28 |
+| BR-28 | A customer can access only own orders. Ownership is checked in the database query; an order of another customer is reported as not found (404), not forbidden. | Agreed 2026-11-28 |
+| BR-29 | A new order starts in AWAITING_PAYMENT with payment deadline = creation time + payment window (business setting). After the deadline TR-02 applies. | Agreed 2026-11-09 |
+| BR-30 | Delivery zone fields: name 1–100 characters after trimming, unique among non-archived zones (case-insensitive, after trimming); delivery fee 0–1,000,000 agorot (0 = free delivery); minimum order 0–1,000,000 agorot (0 = no minimum); estimated delivery time 1–300 minutes. | Agreed 2026-11-28 (OQ-17) |
+| BR-31 | Address fields: street 1–100 characters; house number 1–10 characters (e.g. "12א"); floor/apartment up to 20 characters (optional); courier note up to 200 characters (optional). Required fields are checked after trimming. | Agreed 2026-11-28 (OQ-17) |
 
 ## 5. Out of scope (Phase 1)
 
@@ -163,6 +192,10 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | More than one OWNER, or a UI to create OWNER accounts. | Agreed 2026-11-28 |
 | International phone numbers — Phase 2. | Agreed 2026-11-28 (OQ-14) |
 | The same email as both CUSTOMER and STAFF (a staff member who orders uses another email). | Agreed 2026-11-28 |
+| Scheduled orders (for a later time or day) — Phase 2. Phase 1 orders are "as soon as possible". | Agreed 2026-11-28 |
+| Opening-hour ranges that cross midnight (use two ranges on consecutive days). | Agreed 2026-11-28 (OQ-15) |
+| Business time zones other than `Asia/Jerusalem`. | Agreed 2026-11-28 |
+| A server-side cart. | Agreed 2026-11-28 |
 
 ## 6. Open questions
 
@@ -187,3 +220,6 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | OQ-12 | Can OWNER reactivate a deactivated staff account? | Yes (FR-19). | 2026-11-28 |
 | OQ-13 | Do password changes end other sessions? | Yes (BR-19). | 2026-11-28 |
 | OQ-14 | Phone format? | Israeli numbers, stored as digits (BR-14). | 2026-11-28 |
+| OQ-15 | Opening-hour ranges crossing midnight? | Not allowed; two ranges on consecutive days (BR-23). | 2026-11-28 |
+| OQ-16 | Concurrent saves of the weekly schedule? | Version, 409 (BR-10). | 2026-11-28 |
+| OQ-17 | Zone and address field limits? | BR-30, BR-31. | 2026-11-28 |
