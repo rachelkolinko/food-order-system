@@ -7,12 +7,12 @@ review on that date. Items marked OQ-xx are open questions and must not be imple
 
 | Actor | Description | Source |
 |---|---|---|
-| CUSTOMER | Registered customer (email + password). Browses the menu, places and pays for orders (pickup or delivery), tracks status, may cancel only before payment. | Agreed 2026-11-09 |
-| STAFF | Business employee. Works the order queue: accepts, rejects, advances and cancels orders. Marks menu items as sold out. No self-registration; created by OWNER. | Agreed 2026-11-09; sold-out agreed 2026-11-28 |
-| OWNER | Business owner/admin. Manages menu, categories, prices, availability, delivery zones, business settings, opening hours and staff accounts. Has every STAFF permission. Retries failed refunds. First OWNER account is created by seed/configuration. | Agreed 2026-11-09; queue permissions and refund retry agreed 2026-11-28 (OQ-01, OQ-03) |
+| CUSTOMER | Registered customer (email + password; self-registration). Browses the menu, places and pays for orders (pickup or delivery), tracks status, may cancel only before payment. Edits own name and phone, changes own password. | Agreed 2026-11-09; profile agreed 2026-11-28 |
+| STAFF | Business employee. Works the order queue: accepts, rejects, advances and cancels orders. Marks menu items as sold out. No self-registration; created, deactivated and reactivated by OWNER. Must change the temporary password before working. | Agreed 2026-11-09; sold-out and account rules agreed 2026-11-28 |
+| OWNER | Business owner/admin. Manages menu, categories, prices, availability, delivery zones, business settings, opening hours and staff accounts. Has every STAFF permission. Retries failed refunds. Exactly one OWNER in Phase 1, created by seed/configuration; no UI to create another OWNER. | Agreed 2026-11-09; queue permissions and refund retry agreed 2026-11-28 (OQ-01, OQ-03) |
 | SYSTEM | Automatic transitions: payment confirmation (from the payment provider), payment timeout. | Agreed 2026-11-09 |
 | PAYMENT_PROVIDER | External payment service behind a generic adapter. Development uses a fake provider; the real provider is chosen in an ADR. | Agreed 2026-11-09 |
-| VISITOR | Anyone without a session. May read the public menu only. | Agreed 2026-11-28 |
+| VISITOR | Anyone without a session. May read the public menu, register as CUSTOMER and log in. | Agreed 2026-11-28 |
 
 Role hierarchy: OWNER includes all STAFF permissions (role inheritance, not a duplicated permission list).
 Source: agreed 2026-11-28 (OQ-01).
@@ -102,6 +102,22 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | FR-08 | Mark a menu item sold out / available again. | STAFF | item id, available | `available` is set to the given value (idempotent, no version required); version incremented. No other field can be changed through this operation. | Unknown or archived id → 404. | Agreed 2026-11-28 |
 | FR-09 | Read the full menu for management (including inactive items). | OWNER | — | All non-archived categories and items with all fields. | — | Agreed 2026-11-28 |
 
+### Accounts and authentication (Phase 1)
+
+| ID | Requirement | Who | Input | Result | Errors | Source |
+|---|---|---|---|---|---|---|
+| FR-10 | Register as a customer. | VISITOR | email, password, full name, phone | CUSTOMER account created. | Invalid input (BR-11..BR-14) → 400; email already used by any account (BR-11) → 409 (known limitation: reveals that the email is registered). | Agreed 2026-11-28 |
+| FR-11 | Log in. One login for all roles; the role comes from the account. | VISITOR | email, password | Session established; response includes role and whether a password change is required (BR-17). | Wrong email, wrong password or deactivated account → 401 with one generic message (BR-15); rate limit exceeded (BR-16) → 429. | Agreed 2026-11-28 |
+| FR-12 | Log out. | Any authenticated | — | The current session is invalid on the server immediately (BR-18). | — | Agreed 2026-11-28 |
+| FR-13 | Read own profile. | Any authenticated | — | email, full name, phone, role. | — | Agreed 2026-11-28 |
+| FR-14 | Update own profile. | CUSTOMER | full name, phone | Updated profile. Email cannot be changed in Phase 1. | Invalid input (BR-13, BR-14) → 400. | Agreed 2026-11-28 |
+| FR-15 | Change own password. | Any authenticated | current password, new password | Password changed; all other sessions of the account are invalidated; the current session stays valid (BR-19); the password-change requirement (BR-17) is cleared. | Wrong current password → 400; new password invalid (BR-12) → 400. | Agreed 2026-11-28 (OQ-11, OQ-13) |
+| FR-16 | Create a staff account. | OWNER | email, full name, phone, temporary password | STAFF account, active, password change required (BR-17). | Invalid input (BR-11..BR-14) → 400; email already used (BR-11) → 409. | Agreed 2026-11-28 |
+| FR-17 | List staff accounts. | OWNER | — | All STAFF accounts with email, full name, phone, active flag. | — | Agreed 2026-11-28 |
+| FR-18 | Deactivate a staff account. | OWNER | staff id | Account inactive; all its sessions invalidated immediately (BR-18); cannot log in. Not deleted. | Unknown id or not a STAFF account → 404; already inactive → 409. | Agreed 2026-11-28 |
+| FR-19 | Reactivate a staff account. | OWNER | staff id | Account active again; can log in. | Unknown id or not a STAFF account → 404; already active → 409. | Agreed 2026-11-28 (OQ-12) |
+| FR-20 | Set a temporary password for a staff account. | OWNER | staff id, temporary password | Password replaced; all sessions of that account invalidated (BR-19); password change required (BR-17). | Unknown id or not a STAFF account → 404; invalid password (BR-12) → 400. | Agreed 2026-11-28 (OQ-11, OQ-13) |
+
 ## 4. Business rules
 
 | ID | Rule | Source |
@@ -116,6 +132,15 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | BR-08 | Validation: name 1–100 characters after trimming (blank is invalid); description up to 500 characters; price an integer from 1 to 1,000,000 agorot (0 is invalid); sortOrder an integer. | Agreed 2026-11-28 (OQ-08) |
 | BR-09 | Category names are unique among non-archived categories, case-insensitive, compared after trimming. | Agreed 2026-11-28 (OQ-08) |
 | BR-10 | Optimistic locking: categories and menu items carry a version. An update with a stale version is rejected with 409 and changes nothing. | Agreed 2026-11-28 (OQ-07) |
+| BR-11 | Email is unique across all accounts (CUSTOMER, STAFF, OWNER), compared case-insensitively after trimming. | Agreed 2026-11-28 |
+| BR-12 | Password policy: minimum and maximum length only, no composition rules. Exact limits are set in an ADR from the current official guidance (NIST), not from memory. Passwords are never stored or logged in plain text. | Agreed 2026-11-28 |
+| BR-13 | Full name: 1–100 characters after trimming. | Agreed 2026-11-28 |
+| BR-14 | Phone: Israeli mobile or landline number. Input may contain spaces and hyphens; stored as digits only (e.g. `0501234567`). | Agreed 2026-11-28 (OQ-14) |
+| BR-15 | Login failures (unknown email, wrong password, deactivated account) return the same generic error; the response does not reveal which case occurred. | Agreed 2026-11-28 |
+| BR-16 | Login attempts are rate limited. No account lockout (lockout would let an attacker lock out real users). Limits are defined in NFR. | Agreed 2026-11-28 |
+| BR-17 | A STAFF account with a temporary password (FR-16, FR-20) may only read its profile, change its password and log out until the password is changed; any other operation → 403. | Agreed 2026-11-28 (OQ-11) |
+| BR-18 | Logout and staff deactivation take effect on the server immediately, not when a token expires. | Agreed 2026-11-28 |
+| BR-19 | A password change (FR-15) invalidates all other sessions of the account; a temporary password set by OWNER (FR-20) invalidates all sessions of that account. | Agreed 2026-11-28 (OQ-13) |
 
 ## 5. Out of scope (Phase 1)
 
@@ -131,6 +156,13 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | Item images — Phase 2. | Agreed 2026-11-28 |
 | An item in several categories. | Agreed 2026-11-28 |
 | Restoring archived items or categories (future extension; OWNER re-creates instead). | Agreed 2026-11-28 (OQ-09) |
+| Password reset by email ("forgot password") — Phase 2. Known limitation: a customer who forgets the password cannot recover the account in Phase 1. | Agreed 2026-11-28 |
+| Customer account deletion — Phase 2. | Agreed 2026-11-28 |
+| Changing the account email. | Agreed 2026-11-28 |
+| Account lockout after failed logins (rate limiting is used instead). | Agreed 2026-11-28 |
+| More than one OWNER, or a UI to create OWNER accounts. | Agreed 2026-11-28 |
+| International phone numbers — Phase 2. | Agreed 2026-11-28 (OQ-14) |
+| The same email as both CUSTOMER and STAFF (a staff member who orders uses another email). | Agreed 2026-11-28 |
 
 ## 6. Open questions
 
@@ -151,3 +183,7 @@ Common errors for every authenticated FR: no session → 401; authenticated but 
 | OQ-08 | Validation limits and unique category names? | BR-08, BR-09. | 2026-11-28 |
 | OQ-09 | Restore archived items or categories? | Not in Phase 1 (out of scope). | 2026-11-28 |
 | OQ-10 | Category with no visible items in the public menu? | Hidden (FR-01). | 2026-11-28 |
+| OQ-11 | Must STAFF change a temporary password before working? | Yes (BR-17). | 2026-11-28 |
+| OQ-12 | Can OWNER reactivate a deactivated staff account? | Yes (FR-19). | 2026-11-28 |
+| OQ-13 | Do password changes end other sessions? | Yes (BR-19). | 2026-11-28 |
+| OQ-14 | Phone format? | Israeli numbers, stored as digits (BR-14). | 2026-11-28 |
